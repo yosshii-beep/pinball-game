@@ -136,7 +136,7 @@
 
     <div id="hud">
       <div class="stat"><div class="label">Score</div><div class="value" id="scoreVal">0</div></div>
-      <div class="stat" id="timeStat"><div class="label">Time</div><div class="value" id="timeVal">60</div></div>
+      <div class="stat" id="timeStat"><div class="label">Time</div><div class="value" id="timeVal">120</div></div>
       <div class="stat"><div class="label">Balls</div><div class="value" id="ballVal">0</div></div>
     </div>
 
@@ -183,7 +183,7 @@
 
   // ---------- Constants ----------
   const WALL = 26;              // wall thickness in logical px
-  const GAME_DURATION = 60;     // seconds
+  const GAME_DURATION = 120;    // seconds (2 minutes)
   const SPEED_FACTOR = 1.30;
   const MAX_BALLS = 120;        // safety cap for green-wall doubling
   const BALL_BASE_SPEED = 6.2;
@@ -299,11 +299,17 @@
   }
 
   function spawnHole() {
-    // place hole inside the (composite) field, away from edges
+    // always place the goal in the bottom-right-most active cell, toward its
+    // bottom-right corner
     state.hole.r = 30;
-    const p = randomPointInField(70);
-    state.hole.x = p.x;
-    state.hole.y = p.y;
+    const cells = activeCells();
+    let best = cells[0];
+    for (const c of cells) {
+      if (c.r > best.r || (c.r === best.r && c.c > best.c)) best = c;
+    }
+    const inset = state.hole.r + WALL + 24;
+    state.hole.x = best.c * cellW + cellW - inset;
+    state.hole.y = best.r * cellH + cellH - inset;
   }
 
   function makeBall(x, y, vx, vy, sizeKey) {
@@ -797,22 +803,55 @@
 
   function drawHole() {
     const h = state.hole;
-    const t = performance.now() / 600;
+    const R = h.r;
+    const t = performance.now() / 1000;
     ctx.save();
-    // glow ring
-    const grad = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, h.r + 18);
-    grad.addColorStop(0, "rgba(0,0,0,1)");
-    grad.addColorStop(0.6, "rgba(20,30,55,0.9)");
-    grad.addColorStop(1, "rgba(109,240,255,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(h.x, h.y, h.r + 18, 0, Math.PI * 2); ctx.fill();
-    // hole
-    ctx.fillStyle = "#000";
-    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
-    // animated rim
-    ctx.strokeStyle = "rgba(109,240,255," + (0.5 + 0.4 * Math.sin(t)) + ")";
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(h.x, h.y, h.r + 5 + 2 * Math.sin(t), 0, Math.PI * 2); ctx.stroke();
+    ctx.translate(h.x, h.y);
+
+    // soft pink glow around the vortex
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, R + 30);
+    glow.addColorStop(0, "rgba(255,120,200,0.0)");
+    glow.addColorStop(0.55, "rgba(255,90,180,0.30)");
+    glow.addColorStop(1, "rgba(255,90,180,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(0, 0, R + 30, 0, Math.PI * 2); ctx.fill();
+
+    // swirling arms spiralling inward (rotate over time)
+    const arms = 4, steps = 64, turns = 2.6;
+    const phase = t * 2.6; // swirl speed
+    ctx.shadowColor = "#ff5bb0";
+    ctx.shadowBlur = 14;
+    ctx.lineCap = "round";
+    for (let a = 0; a < arms; a++) {
+      const off = phase + a * (Math.PI * 2 / arms);
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const f = i / steps;
+        const ang = off + f * turns * Math.PI * 2;
+        const rr = R * 1.02 * f;          // grows from center outward
+        const x = Math.cos(ang) * rr, y = Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = a % 2 ? "rgba(255,160,215,0.85)" : "rgba(255,80,165,0.95)";
+      ctx.lineWidth = 3.4 * (1 - 0.15 * (a % 2));
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+
+    // dark "sucking" core that pulls the eye inward
+    const core = ctx.createRadialGradient(0, 0, 1, 0, 0, R * 0.92);
+    core.addColorStop(0, "#12000a");
+    core.addColorStop(0.45, "rgba(45,0,28,0.92)");
+    core.addColorStop(0.8, "rgba(150,25,90,0.45)");
+    core.addColorStop(1, "rgba(255,90,170,0)");
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.92, 0, Math.PI * 2); ctx.fill();
+
+    // pulsing bright rim
+    ctx.strokeStyle = "rgba(255,150,210," + (0.55 + 0.35 * Math.sin(t * 4)) + ")";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.arc(0, 0, R + 4 + 2 * Math.sin(t * 4), 0, Math.PI * 2); ctx.stroke();
+
     ctx.restore();
   }
 
@@ -962,6 +1001,8 @@
       if (dist(x, y, cx, cy) <= 60) {
         state.active[cell.r][cell.c] = true;
         burst(cx, cy, MODE_COLOR.green, 16);
+        // keep the goal pinned to the (new) bottom-right-most cell
+        if (state.running && state.holeOn) spawnHole();
         return true;
       }
     }
