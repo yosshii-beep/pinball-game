@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Pinball Performance Game</title>
+<style>
+  :root {
+    --bg: #05060a;
+    --panel: #0d1018;
+    --wall-normal: #2a3550;
+    --wall-red: #ff3b4e;
+    --wall-blue: #2f7bff;
+    --wall-yellow: #ffd23b;
+    --wall-green: #2bd66a;
+    --accent: #6df0ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    font-family: -apple-system, "Helvetica Neue", "Hiragino Kaku Gothic ProN", sans-serif;
+    color: #e7ecf5;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  #stage {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: linear-gradient(160deg, #0a0d16 0%, #060810 100%);
+    box-shadow: 0 0 80px rgba(0,0,0,0.8), inset 0 0 60px rgba(0,0,0,0.5);
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* HUD bottom-left */
+  #hud {
+    position: absolute;
+    bottom: 0; left: 0;
+    padding: clamp(8px, 2vw, 20px);
+    display: flex;
+    gap: clamp(10px, 2.4vw, 28px);
+    align-items: flex-end;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .stat {
+    background: rgba(8,12,22,0.55);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(109,240,255,0.25);
+    border-radius: 12px;
+    padding: clamp(6px,1.2vw,12px) clamp(10px,1.8vw,18px);
+    min-width: clamp(80px, 11vw, 140px);
+  }
+  .stat .label {
+    font-size: clamp(9px, 1.1vw, 13px);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--accent);
+    opacity: 0.8;
+  }
+  .stat .value {
+    font-size: clamp(20px, 3.4vw, 44px);
+    font-weight: 700;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  #timeStat.warn .value { color: var(--wall-red); }
+
+  /* Controls: single row pinned to the very bottom-right */
+  #controls {
+    position: absolute;
+    bottom: 0; right: 0;
+    padding: clamp(5px, 1vw, 12px);
+    display: flex;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: clamp(5px, 0.9vw, 10px);
+    z-index: 5;
+  }
+  .row { display: flex; gap: clamp(5px,0.9vw,10px); }
+  button.gbtn {
+    font-family: inherit;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    border: none;
+    border-radius: 9px;
+    padding: clamp(5px,0.9vw,9px) clamp(9px,1.4vw,16px);
+    font-size: clamp(10px, 1.25vw, 15px);
+    cursor: pointer;
+    color: #061018;
+    transition: transform .08s ease, filter .15s ease;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.4);
+    white-space: nowrap;
+  }
+  button.gbtn:active { transform: translateY(2px) scale(0.98); }
+  #startBtn { background: linear-gradient(135deg,#6df0ff,#3a8bff); }
+  #startBtn.finish { background: linear-gradient(135deg,#ff5b6e,#ff2e44); color:#fff; }
+  #addBallBtn { background: linear-gradient(135deg,#9bff8f,#2bd66a); }
+  #addBlockBtn { background: linear-gradient(135deg,#ffe26b,#ffb22b); }
+  #resetBtn { background: linear-gradient(135deg,#c7d0e0,#8b96ad); }
+  #autoBtn { background: linear-gradient(135deg,#c7d0e0,#8b96ad); }
+  #autoBtn.on { background: linear-gradient(135deg,#b388ff,#7a3bff); color:#fff; }
+  #goalBtn { background: linear-gradient(135deg,#6df0ff,#3a8bff); }
+  #goalBtn.off { background: linear-gradient(135deg,#c7d0e0,#8b96ad); }
+  button.gbtn:disabled { filter: grayscale(0.7) brightness(0.6); cursor: default; }
+
+  /* overlay messages */
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-start;
+    padding-top: clamp(20px, 6vh, 70px);
+    text-align: center;
+    z-index: 10;
+    pointer-events: none;
+    transition: opacity .4s ease;
+  }
+  #overlay.hidden { opacity: 0; }
+  #overlay h1 {
+    font-size: clamp(28px, 6vw, 84px);
+    font-weight: 800;
+    letter-spacing: 2px;
+    text-shadow: 0 0 40px rgba(109,240,255,0.5);
+  }
+  #overlay p { font-size: clamp(13px, 2vw, 24px); margin-top: 12px; color:#aeb8cc; }
+  #overlay .big { font-size: clamp(40px,9vw,120px); color: var(--wall-yellow); margin-top:10px; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div class="stat"><div class="label">Score</div><div class="value" id="scoreVal">0</div></div>
+      <div class="stat" id="timeStat"><div class="label">Time</div><div class="value" id="timeVal">60</div></div>
+      <div class="stat"><div class="label">Balls</div><div class="value" id="ballVal">0</div></div>
+    </div>
+
+    <div id="controls">
+      <button class="gbtn" id="autoBtn">Auto: OFF</button>
+      <button class="gbtn" id="goalBtn">Goal: ON</button>
+      <button class="gbtn" id="addBallBtn" disabled>Add Ball</button>
+      <button class="gbtn" id="addBlockBtn" disabled>Add Block</button>
+      <button class="gbtn" id="resetBtn">Reset Field</button>
+      <button class="gbtn" id="startBtn">Start</button>
+    </div>
+
+    <div id="overlay">
+      <h1>PINBALL</h1>
+      <p>フィールドの「＋」でマスを追加 → Start で開始</p>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- Layout: maintain 16:9 ----------
+  const stage = document.getElementById("stage");
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const ASPECT = 16 / 9;
+  // logical game resolution
+  const W = 1600, H = 900;
+
+  function fitStage() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let w = vw, h = vw / ASPECT;
+    if (h > vh) { h = vh; w = vh * ASPECT; }
+    stage.style.width = w + "px";
+    stage.style.height = h + "px";
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", fitStage);
+  fitStage();
+
+  // ---------- Constants ----------
+  const WALL = 26;              // wall thickness in logical px
+  const GAME_DURATION = 60;     // seconds
+  const SPEED_FACTOR = 1.30;
+  const MAX_BALLS = 120;        // safety cap for green-wall doubling
+  const BALL_BASE_SPEED = 6.2;
+
+  // Automation mode: an AI paddle along the top that returns balls toward the hole
+  const PADDLE_W = 200;         // paddle width
+  const PADDLE_H = 22;          // paddle thickness
+  const PADDLE_SPEED = 17;      // max horizontal move per frame (horizontal only)
+
+  const SIZES = {
+    S: { r: 11, pts: 1, label: "S", color: "#9be7ff" },
+    M: { r: 18, pts: 5, label: "M", color: "#ffd86b" },
+    L: { r: 26, pts: 10, label: "L", color: "#ff8fa0" },
+  };
+
+  // ---------- Field grid (Field Edit feature) ----------
+  // The screen holds a 3 cols x 2 rows grid of SQUARE cells. The playable field
+  // is the union of "active" cells, starting as the single top-left cell.
+  // Square cells don't fill the 16:9 screen, so the grid is centered with
+  // margins (OX, OY) and all grid math runs in this offset "grid space".
+  const GRID_COLS = 3, GRID_ROWS = 2;
+  const CELL = Math.min(W / GRID_COLS, H / GRID_ROWS); // square cell size
+  const cellW = CELL, cellH = CELL;
+  const OX = (W - cellW * GRID_COLS) / 2;               // horizontal centering margin
+  const OY = (H - cellH * GRID_ROWS) / 2;               // vertical centering margin
+
+  // Wall modes cycle
+  const MODES = ["normal", "red", "blue", "yellow", "green"];
+  const MODE_COLOR = {
+    normal: "#2a3550",
+    red: "#ff3b4e",
+    blue: "#2f7bff",
+    yellow: "#ffd23b",
+    green: "#2bd66a",
+  };
+
+  // ---------- Game State ----------
+  const state = {
+    running: false,
+    editing: true,            // field-edit mode (active before the game starts)
+    auto: false,              // automation mode (AI paddle plays by itself)
+    paddle: null,             // { x, y, w, xMin, xMax } when automation is on
+    holeOn: true,             // whether the goal hole is active
+    timeLeft: GAME_DURATION,
+    score: 0,
+    balls: [],
+    blocks: [],
+    hole: { x: W * 0.5, y: H * 0.5, r: 30 },
+    walls: { top: "normal", bottom: "normal", left: "normal", right: "normal" },
+    active: [],               // active[r][c] = true when the cell is part of the field
+    particles: [],
+    floats: [],   // floating score texts
+    lastTime: 0,
+  };
+
+  function resetField() {
+    state.active = [];
+    for (let r = 0; r < GRID_ROWS; r++) state.active.push(new Array(GRID_COLS).fill(false));
+    state.active[0][0] = true; // start from the top-left single cell
+  }
+  resetField();
+
+  // ---------- Grid helpers ----------
+  function activeAt(r, c) {
+    return r >= 0 && r < GRID_ROWS && c >= 0 && c < GRID_COLS && state.active[r][c];
+  }
+  function cellOf(x, y) {
+    let c = Math.floor(x / cellW), r = Math.floor(y / cellH);
+    c = Math.max(0, Math.min(GRID_COLS - 1, c));
+    r = Math.max(0, Math.min(GRID_ROWS - 1, r));
+    return { r, c };
+  }
+  function activeCells() {
+    const out = [];
+    for (let r = 0; r < GRID_ROWS; r++)
+      for (let c = 0; c < GRID_COLS; c++)
+        if (state.active[r][c]) out.push({ r, c });
+    return out;
+  }
+  // inactive cells adjacent (4-dir) to the current field -> show "+" buttons here
+  function plusCells() {
+    const out = [];
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        if (state.active[r][c]) continue;
+        if (activeAt(r - 1, c) || activeAt(r + 1, c) || activeAt(r, c - 1) || activeAt(r, c + 1)) {
+          out.push({ r, c });
+        }
+      }
+    }
+    return out;
+  }
+  // ---------- Helpers ----------
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+  function randomSizeKey() {
+    const r = Math.random();
+    if (r < 0.55) return "S";
+    if (r < 0.85) return "M";
+    return "L";
+  }
+
+  // random point inside a random active cell, kept "inset" away from cell edges
+  function randomPointInField(inset) {
+    const cells = activeCells();
+    const cell = pick(cells);
+    const pad = WALL + inset;
+    return {
+      x: rand(cell.c * cellW + pad, (cell.c + 1) * cellW - pad),
+      y: rand(cell.r * cellH + pad, (cell.r + 1) * cellH - pad),
+    };
+  }
+
+  function spawnHole() {
+    // place hole inside the (composite) field, away from edges
+    state.hole.r = 30;
+    const p = randomPointInField(70);
+    state.hole.x = p.x;
+    state.hole.y = p.y;
+  }
+
+  function makeBall(x, y, vx, vy, sizeKey) {
+    const sk = sizeKey || randomSizeKey();
+    const s = SIZES[sk];
+    let dx = vx, dy = vy;
+    if (dx === undefined) {
+      const ang = rand(0, Math.PI * 2);
+      dx = Math.cos(ang) * BALL_BASE_SPEED;
+      dy = Math.sin(ang) * BALL_BASE_SPEED;
+    }
+    return {
+      x: x ?? W / 2, y: y ?? H / 2,
+      vx: dx, vy: dy,
+      r: s.r, pts: s.pts, sizeKey: sk, color: s.color,
+      trail: [],
+    };
+  }
+
+  function addBall() {
+    if (state.balls.length >= MAX_BALLS) return;
+    // spawn inside the field, avoiding the hole
+    let p, tries = 0;
+    do {
+      p = randomPointInField(50);
+      tries++;
+    } while (dist(p.x, p.y, state.hole.x, state.hole.y) < state.hole.r + 80 && tries < 20);
+    state.balls.push(makeBall(p.x, p.y));
+  }
+
+  function dist(ax, ay, bx, by) {
+    return Math.hypot(ax - bx, ay - by);
+  }
+
+  // ---------- Blocks (obstacles) ----------
+  function addBlock() {
+    // pick a position inside the field that isn't on top of the hole
+    let p, tries = 0;
+    do {
+      p = randomPointInField(60);
+      tries++;
+    } while (dist(p.x, p.y, state.hole.x, state.hole.y) < state.hole.r + 90 && tries < 8);
+    const cx = p.x, cy = p.y;
+
+    const type = pick(["rect", "circle", "triangle"]);
+    const size = rand(50, 110);
+    const hue = pick([200, 280, 320, 20, 160]);
+    const block = { type, x: cx, y: cy, size, angle: rand(0, Math.PI * 2), color: `hsl(${hue} 70% 60%)` };
+    if (type === "rect") { block.w = rand(60, 160); block.h = rand(30, 90); }
+    else if (type === "triangle") block.pts = trianglePoints(cx, cy, size, block.angle);
+    state.blocks.push(block);
+  }
+
+  function trianglePoints(cx, cy, size, angle) {
+    const pts = [];
+    for (let i = 0; i < 3; i++) {
+      const a = angle + i * (Math.PI * 2 / 3);
+      pts.push({ x: cx + Math.cos(a) * size, y: cy + Math.sin(a) * size });
+    }
+    return pts;
+  }
+
+  // ---------- Physics: wall collision ----------
+  // side: "top"|"bottom"|"left"|"right"; normal points inward
+  function applyWallEffect(ball, side, nx, ny) {
+    const mode = state.walls[side];
+    // velocity reflect about normal (n): v' = v - 2(v·n)n
+    const reflect = () => {
+      const dot = ball.vx * nx + ball.vy * ny;
+      ball.vx -= 2 * dot * nx;
+      ball.vy -= 2 * dot * ny;
+    };
+
+    if (mode === "yellow") {
+      // 逆反射: 入射角と同じ方向に跳ね返る = retro-reflect (reverse direction)
+      ball.vx = -ball.vx;
+      ball.vy = -ball.vy;
+    } else if (mode === "green") {
+      // normal reflect this ball; spawn a duplicate going back along incidence (reversed)
+      const ovx = ball.vx, ovy = ball.vy;
+      reflect();
+      if (state.balls.length < MAX_BALLS) {
+        const nb = makeBall(ball.x + nx * (ball.r + 1), ball.y + ny * (ball.r + 1), -ovx, -ovy, ball.sizeKey);
+        state.balls.push(nb);
+      }
+      burst(ball.x, ball.y, MODE_COLOR.green, 10);
+    } else {
+      reflect();
+      if (mode === "red") { ball.vx *= SPEED_FACTOR; ball.vy *= SPEED_FACTOR; burst(ball.x, ball.y, MODE_COLOR.red, 6); }
+      else if (mode === "blue") { ball.vx /= SPEED_FACTOR; ball.vy /= SPEED_FACTOR; burst(ball.x, ball.y, MODE_COLOR.blue, 6); }
+    }
+    clampSpeed(ball);
+  }
+
+  function clampSpeed(ball) {
+    const sp = Math.hypot(ball.vx, ball.vy);
+    const min = 1.5, max = 26;
+    if (sp < min && sp > 0) { ball.vx *= min / sp; ball.vy *= min / sp; }
+    else if (sp > max) { ball.vx *= max / sp; ball.vy *= max / sp; }
+    else if (sp === 0) { ball.vx = BALL_BASE_SPEED; }
+  }
+
+  // Collide ball against the composite field boundary. An edge of the cell the
+  // ball sits in is a wall only when the neighbouring cell is NOT part of the
+  // field; openings between two active cells let the ball pass through.
+  function collideField(ball) {
+    const { r, c } = cellOf(ball.x, ball.y);
+
+    if (!activeAt(r, c)) { containBall(ball); return; }
+
+    const left = c * cellW + WALL;
+    const right = (c + 1) * cellW - WALL;
+    const top = r * cellH + WALL;
+    const bottom = (r + 1) * cellH - WALL;
+
+    if (!activeAt(r, c - 1) && ball.x - ball.r < left) { ball.x = left + ball.r; applyWallEffect(ball, "left", 1, 0); }
+    else if (!activeAt(r, c + 1) && ball.x + ball.r > right) { ball.x = right - ball.r; applyWallEffect(ball, "right", -1, 0); }
+    if (!activeAt(r - 1, c) && ball.y - ball.r < top) { ball.y = top + ball.r; applyWallEffect(ball, "top", 0, 1); }
+    else if (!activeAt(r + 1, c) && ball.y + ball.r > bottom) { ball.y = bottom - ball.r; applyWallEffect(ball, "bottom", 0, -1); }
+  }
+
+  // Safety net: if a ball ever slips outside the field (e.g. through a concave
+  // corner), snap it back to the nearest active cell and nudge it inward.
+  function containBall(ball) {
+    let bx = ball.x, by = ball.y, bestD = Infinity;
+    for (const cell of activeCells()) {
+      const x0 = cell.c * cellW + WALL, x1 = (cell.c + 1) * cellW - WALL;
+      const y0 = cell.r * cellH + WALL, y1 = (cell.r + 1) * cellH - WALL;
+      const px = Math.max(x0, Math.min(ball.x, x1));
+      const py = Math.max(y0, Math.min(ball.y, y1));
+      const d = (px - ball.x) ** 2 + (py - ball.y) ** 2;
+      if (d < bestD) { bestD = d; bx = px; by = py; }
+    }
+    const dx = bx - ball.x, dy = by - ball.y;
+    ball.x = bx; ball.y = by;
+    if (Math.abs(dx) >= Math.abs(dy)) { if (dx !== 0) ball.vx = Math.abs(ball.vx) * Math.sign(dx); }
+    else { if (dy !== 0) ball.vy = Math.abs(ball.vy) * Math.sign(dy); }
+  }
+
+  // ---------- Automation mode: AI paddle ----------
+  // The paddle sits near the top of the topmost active row and may move only
+  // horizontally, within that row's field span.
+  function paddleBounds() {
+    let tr = -1;
+    for (let r = 0; r < GRID_ROWS; r++) { if (state.active[r].some(Boolean)) { tr = r; break; } }
+    if (tr < 0) return null;
+    let minc = GRID_COLS, maxc = -1;
+    for (let c = 0; c < GRID_COLS; c++) if (state.active[tr][c]) { minc = Math.min(minc, c); maxc = Math.max(maxc, c); }
+    const half = PADDLE_W / 2;
+    let xMin = minc * cellW + WALL + half;
+    let xMax = (maxc + 1) * cellW - WALL - half;
+    if (xMin > xMax) { const mid = (minc * cellW + WALL + (maxc + 1) * cellW - WALL) / 2; xMin = xMax = mid; }
+    const y = tr * cellH + WALL + 42;
+    return { tr, minc, maxc, xMin, xMax, y };
+  }
+
+  function updatePaddle() {
+    const b = paddleBounds();
+    if (!b) { state.paddle = null; return; }
+    if (!state.paddle) state.paddle = { x: (b.xMin + b.xMax) / 2, y: b.y, w: PADDLE_W };
+    const p = state.paddle;
+    p.y = b.y; p.w = PADDLE_W; p.xMin = b.xMin; p.xMax = b.xMax;
+
+    // pick the ball that will reach the paddle line soonest while heading up
+    let targetX = p.x, best = Infinity;
+    for (const ball of state.balls) {
+      if (ball.vy < -0.01 && ball.y > p.y) {
+        const t = (ball.y - p.y) / -ball.vy;
+        if (t > 0 && t < best) { best = t; targetX = ball.x + ball.vx * t; }
+      }
+    }
+    if (best === Infinity) {
+      // nobody incoming: hover toward the nearest ball so it stays ready
+      let nd = Infinity;
+      for (const ball of state.balls) { const d = Math.abs(ball.x - p.x); if (d < nd) { nd = d; targetX = ball.x; } }
+    }
+    targetX = Math.max(b.xMin, Math.min(b.xMax, targetX));
+    const dx = targetX - p.x;
+    p.x += Math.max(-PADDLE_SPEED, Math.min(PADDLE_SPEED, dx));
+  }
+
+  // Return a ball that touches the paddle from below, aiming it toward the hole
+  function collidePaddle(ball) {
+    const p = state.paddle;
+    if (!p) return;
+    const halfX = p.w / 2 + ball.r;
+    const top = p.y - PADDLE_H / 2, bot = p.y + PADDLE_H / 2;
+    if (ball.vy < 0 && Math.abs(ball.x - p.x) < halfX && ball.y - ball.r < bot && ball.y + ball.r > top) {
+      ball.y = bot + ball.r;
+      const speed = Math.hypot(ball.vx, ball.vy) || BALL_BASE_SPEED;
+      let aim = (state.hole.x - ball.x) / cellW;          // aim toward hole's column
+      aim = Math.max(-1, Math.min(1, aim));
+      const ang = aim * (Math.PI / 3) + (Math.random() - 0.5) * 0.12; // +- jitter
+      ball.vx = speed * Math.sin(ang);
+      ball.vy = Math.abs(speed * Math.cos(ang));          // always send downward, off the paddle
+      clampSpeed(ball);
+      burst(ball.x, p.y, "#6df0ff", 8);
+    }
+  }
+
+  // ---------- Block collision (circle vs shapes, treat ball as circle) ----------
+  function collideBlocks(ball) {
+    for (const b of state.blocks) {
+      if (b.type === "circle") {
+        const d = dist(ball.x, ball.y, b.x, b.y);
+        const minD = ball.r + b.size;
+        if (d < minD && d > 0) {
+          const nx = (ball.x - b.x) / d, ny = (ball.y - b.y) / d;
+          // push out
+          ball.x = b.x + nx * minD;
+          ball.y = b.y + ny * minD;
+          const dot = ball.vx * nx + ball.vy * ny;
+          if (dot < 0) { ball.vx -= 2 * dot * nx; ball.vy -= 2 * dot * ny; }
+        }
+      } else if (b.type === "rect") {
+        // axis-aligned rect (ignore angle for collision simplicity)
+        const hw = b.w / 2, hh = b.h / 2;
+        const cx = Math.max(b.x - hw, Math.min(ball.x, b.x + hw));
+        const cy = Math.max(b.y - hh, Math.min(ball.y, b.y + hh));
+        const dx = ball.x - cx, dy = ball.y - cy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < ball.r * ball.r && d2 > 0) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d, ny = dy / d;
+          ball.x = cx + nx * ball.r;
+          ball.y = cy + ny * ball.r;
+          const dot = ball.vx * nx + ball.vy * ny;
+          if (dot < 0) { ball.vx -= 2 * dot * nx; ball.vy -= 2 * dot * ny; }
+        }
+      } else if (b.type === "triangle") {
+        collideTriangle(ball, b);
+      }
+    }
+  }
+
+  function collideTriangle(ball, b) {
+    const pts = b.pts;
+    for (let i = 0; i < 3; i++) {
+      const p1 = pts[i], p2 = pts[(i + 1) % 3];
+      const c = closestOnSegment(ball.x, ball.y, p1, p2);
+      const dx = ball.x - c.x, dy = ball.y - c.y;
+      const d = Math.hypot(dx, dy);
+      if (d < ball.r && d > 0) {
+        const nx = dx / d, ny = dy / d;
+        ball.x = c.x + nx * ball.r;
+        ball.y = c.y + ny * ball.r;
+        const dot = ball.vx * nx + ball.vy * ny;
+        if (dot < 0) { ball.vx -= 2 * dot * nx; ball.vy -= 2 * dot * ny; }
+        return;
+      }
+    }
+  }
+
+  function closestOnSegment(px, py, a, b) {
+    const abx = b.x - a.x, aby = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * abx + (py - a.y) * aby) / (abx * abx + aby * aby || 1)));
+    return { x: a.x + abx * t, y: a.y + aby * t };
+  }
+
+  // ---------- Effects ----------
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, Math.PI * 2), sp = rand(1, 5);
+      state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color });
+    }
+  }
+  function floatText(x, y, text, color) {
+    state.floats.push({ x, y, text, color, life: 1 });
+  }
+
+  // ---------- Update ----------
+  function update(dt) {
+    // automation: keep a ball in play and drive the AI paddle
+    if (state.auto) {
+      if (state.balls.length === 0) addBall();
+      updatePaddle();
+    } else {
+      state.paddle = null;
+    }
+
+    // balls
+    for (let i = state.balls.length - 1; i >= 0; i--) {
+      const ball = state.balls[i];
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+
+      // trail
+      ball.trail.push({ x: ball.x, y: ball.y });
+      if (ball.trail.length > 12) ball.trail.shift();
+
+      // walls of the composite field
+      collideField(ball);
+
+      collideBlocks(ball);
+
+      // automation paddle
+      if (state.auto) collidePaddle(ball);
+
+      // hole (only when the goal is enabled)
+      const dh = state.holeOn ? dist(ball.x, ball.y, state.hole.x, state.hole.y) : Infinity;
+      if (dh < state.hole.r - ball.r * 0.3) {
+        state.score += ball.pts;
+        floatText(state.hole.x, state.hole.y - 30, "+" + ball.pts, ball.color);
+        burst(state.hole.x, state.hole.y, ball.color, 24);
+        state.balls.splice(i, 1);
+      }
+    }
+
+    // particles
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94;
+      p.life -= dt * 1.6;
+      if (p.life <= 0) state.particles.splice(i, 1);
+    }
+    // floats
+    for (let i = state.floats.length - 1; i >= 0; i--) {
+      const f = state.floats[i];
+      f.y -= 0.6; f.life -= dt * 0.9;
+      if (f.life <= 0) state.floats.splice(i, 1);
+    }
+
+    updateHUD();
+  }
+
+  // ---------- Render ----------
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    // everything below is drawn in grid space; shift to center the square field
+    ctx.save();
+    ctx.translate(OX, OY);
+
+    // playfield background grid glow
+    drawField();
+
+    // walls
+    drawWalls();
+
+    // blocks
+    for (const b of state.blocks) drawBlock(b);
+
+    // hole (only once the game has a field laid out, and the goal is enabled)
+    if (!state.editing && state.holeOn) drawHole();
+
+    // automation paddle
+    if (state.auto && state.paddle) drawPaddle();
+
+    // balls
+    for (const ball of state.balls) drawBall(ball);
+
+    // field-edit UI (always available so the field can grow mid-game)
+    drawEdit();
+
+    // particles
+    for (const p of state.particles) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3 * p.life + 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // floats
+    ctx.textAlign = "center";
+    for (const f of state.floats) {
+      ctx.globalAlpha = Math.max(0, f.life);
+      ctx.fillStyle = f.color;
+      ctx.font = "bold 44px sans-serif";
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+  }
+
+  function drawField() {
+    ctx.save();
+    // floor for active cells
+    ctx.fillStyle = "rgba(30,46,82,0.20)";
+    for (const cell of activeCells()) {
+      ctx.fillRect(cell.c * cellW, cell.r * cellH, cellW, cellH);
+    }
+    // faint inner grid, clipped to active cells
+    ctx.strokeStyle = "rgba(80,120,200,0.06)";
+    ctx.lineWidth = 1;
+    const step = 80;
+    for (const cell of activeCells()) {
+      const x0 = cell.c * cellW, y0 = cell.r * cellH;
+      for (let x = x0; x <= x0 + cellW; x += step) {
+        ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + cellH); ctx.stroke();
+      }
+      for (let y = y0; y <= y0 + cellH; y += step) {
+        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + cellW, y); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // draw a wall segment along one boundary edge of a cell, coloured by its mode
+  function drawWallSeg(x, y, w, h, mode) {
+    const col = MODE_COLOR[mode];
+    ctx.fillStyle = col;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = mode === "normal" ? 0 : 22;
+    ctx.fillRect(x, y, w, h);
+    ctx.shadowBlur = 0;
+  }
+
+  function drawWalls() {
+    for (const cell of activeCells()) {
+      const x0 = cell.c * cellW, y0 = cell.r * cellH;
+      const { r, c } = cell;
+      if (!activeAt(r - 1, c)) drawWallSeg(x0, y0, cellW, WALL, state.walls.top);
+      if (!activeAt(r + 1, c)) drawWallSeg(x0, y0 + cellH - WALL, cellW, WALL, state.walls.bottom);
+      if (!activeAt(r, c - 1)) drawWallSeg(x0, y0, WALL, cellH, state.walls.left);
+      if (!activeAt(r, c + 1)) drawWallSeg(x0 + cellW - WALL, y0, WALL, cellH, state.walls.right);
+    }
+  }
+
+  // ---------- Field Edit overlay (available during setup AND play) ----------
+  function drawEdit() {
+    ctx.save();
+    // dashed outline of buildable (inactive) cells so the player sees where the
+    // field can still grow. Active cells already have a floor fill.
+    ctx.strokeStyle = "rgba(109,240,255,0.18)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 10]);
+    for (let r = 0; r < GRID_ROWS; r++)
+      for (let c = 0; c < GRID_COLS; c++)
+        if (!state.active[r][c])
+          ctx.strokeRect(c * cellW + 4, r * cellH + 4, cellW - 8, cellH - 8);
+    ctx.setLineDash([]);
+
+    // "+" buttons on cells adjacent to the field
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const cell of plusCells()) {
+      const cx = cell.c * cellW + cellW / 2, cy = cell.r * cellH + cellH / 2;
+      const rad = 60;
+      ctx.fillStyle = "rgba(43,214,106,0.16)";
+      ctx.strokeStyle = "#2bd66a";
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#9bff8f";
+      ctx.font = "bold 80px sans-serif";
+      ctx.fillText("+", cx, cy + 4);
+    }
+    ctx.restore();
+  }
+
+  function drawBlock(b) {
+    ctx.save();
+    ctx.fillStyle = b.color;
+    ctx.shadowColor = b.color;
+    ctx.shadowBlur = 16;
+    if (b.type === "circle") {
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2); ctx.fill();
+    } else if (b.type === "rect") {
+      ctx.translate(b.x, b.y);
+      ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+    } else if (b.type === "triangle") {
+      ctx.beginPath();
+      ctx.moveTo(b.pts[0].x, b.pts[0].y);
+      ctx.lineTo(b.pts[1].x, b.pts[1].y);
+      ctx.lineTo(b.pts[2].x, b.pts[2].y);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawPaddle() {
+    const p = state.paddle;
+    const x = p.x - p.w / 2, y = p.y - PADDLE_H / 2;
+    ctx.save();
+    const grad = ctx.createLinearGradient(x, 0, x + p.w, 0);
+    grad.addColorStop(0, "#3a8bff");
+    grad.addColorStop(0.5, "#9be7ff");
+    grad.addColorStop(1, "#3a8bff");
+    ctx.fillStyle = grad;
+    ctx.shadowColor = "#6df0ff";
+    ctx.shadowBlur = 22;
+    ctx.fillRect(x, y, p.w, PADDLE_H);
+    // travel rail
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(109,240,255,0.18)";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(p.xMin - p.w / 2, p.y); ctx.lineTo(p.xMax + p.w / 2, p.y); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHole() {
+    const h = state.hole;
+    const t = performance.now() / 600;
+    ctx.save();
+    // glow ring
+    const grad = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, h.r + 18);
+    grad.addColorStop(0, "rgba(0,0,0,1)");
+    grad.addColorStop(0.6, "rgba(20,30,55,0.9)");
+    grad.addColorStop(1, "rgba(109,240,255,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r + 18, 0, Math.PI * 2); ctx.fill();
+    // hole
+    ctx.fillStyle = "#000";
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
+    // animated rim
+    ctx.strokeStyle = "rgba(109,240,255," + (0.5 + 0.4 * Math.sin(t)) + ")";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r + 5 + 2 * Math.sin(t), 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBall(ball) {
+    // trail
+    for (let i = 0; i < ball.trail.length; i++) {
+      const tp = ball.trail[i];
+      ctx.globalAlpha = (i / ball.trail.length) * 0.35;
+      ctx.fillStyle = ball.color;
+      ctx.beginPath(); ctx.arc(tp.x, tp.y, ball.r * (i / ball.trail.length), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // body
+    ctx.save();
+    ctx.shadowColor = ball.color;
+    ctx.shadowBlur = 18;
+    const g = ctx.createRadialGradient(ball.x - ball.r * 0.3, ball.y - ball.r * 0.3, ball.r * 0.2, ball.x, ball.y, ball.r);
+    g.addColorStop(0, "#ffffff");
+    g.addColorStop(0.4, ball.color);
+    g.addColorStop(1, ball.color);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    // size label
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold " + Math.max(10, ball.r) + "px sans-serif";
+    ctx.fillText(SIZES[ball.sizeKey].label, ball.x, ball.y + 1);
+    ctx.textBaseline = "alphabetic";
+  }
+
+  // ---------- HUD ----------
+  const scoreVal = document.getElementById("scoreVal");
+  const timeVal = document.getElementById("timeVal");
+  const ballVal = document.getElementById("ballVal");
+  const timeStat = document.getElementById("timeStat");
+  function updateHUD() {
+    scoreVal.textContent = state.score;
+    timeVal.textContent = Math.ceil(state.timeLeft);
+    ballVal.textContent = state.balls.length;
+    timeStat.classList.toggle("warn", state.timeLeft <= 10);
+  }
+
+  // ---------- Game loop ----------
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - state.lastTime) / 1000 || 0);
+    state.lastTime = ts;
+
+    if (state.running) {
+      state.timeLeft -= dt;
+      if (state.timeLeft <= 0) { state.timeLeft = 0; endGame(); }
+      update(dt);
+    } else {
+      // keep particles/floats animating + draw idle
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx; p.y += p.vy; p.vx *= 0.94; p.vy *= 0.94; p.life -= dt * 1.6;
+        if (p.life <= 0) state.particles.splice(i, 1);
+      }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- Controls ----------
+  const startBtn = document.getElementById("startBtn");
+  const addBallBtn = document.getElementById("addBallBtn");
+  const addBlockBtn = document.getElementById("addBlockBtn");
+  const resetBtn = document.getElementById("resetBtn");
+  const autoBtn = document.getElementById("autoBtn");
+  const goalBtn = document.getElementById("goalBtn");
+  const overlay = document.getElementById("overlay");
+
+  function startGame() {
+    state.running = true;
+    state.editing = false;
+    state.timeLeft = GAME_DURATION;
+    state.score = 0;
+    state.balls = [];
+    state.blocks = [];
+    state.particles = [];
+    state.floats = [];
+    state.walls = { top: "normal", bottom: "normal", left: "normal", right: "normal" };
+    spawnHole();
+    addBall();
+    overlay.classList.add("hidden");
+    startBtn.textContent = "FINISH";
+    startBtn.classList.add("finish");
+    addBallBtn.disabled = false;
+    addBlockBtn.disabled = false;
+    resetBtn.disabled = true;
+  }
+
+  function endGame() {
+    state.running = false;
+    state.editing = true;   // back to field-edit between rounds
+    state.balls = [];
+    state.blocks = [];
+    startBtn.textContent = "Start";
+    startBtn.classList.remove("finish");
+    addBallBtn.disabled = true;
+    addBlockBtn.disabled = true;
+    resetBtn.disabled = false;
+    overlay.innerHTML =
+      '<h1>TIME UP</h1><p>最終スコア</p><div class="big">' + state.score +
+      '</div><p>フィールドを編集 → Start でリスタート</p>';
+    overlay.classList.remove("hidden");
+  }
+
+  startBtn.addEventListener("click", () => {
+    if (state.running) endGame();
+    else startGame();
+  });
+  addBallBtn.addEventListener("click", () => { if (state.running) addBall(); });
+  addBlockBtn.addEventListener("click", () => { if (state.running) addBlock(); });
+  resetBtn.addEventListener("click", () => { if (!state.running) resetField(); });
+  autoBtn.addEventListener("click", () => {
+    state.auto = !state.auto;
+    autoBtn.classList.toggle("on", state.auto);
+    autoBtn.textContent = state.auto ? "Auto: ON" : "Auto: OFF";
+    if (!state.auto) state.paddle = null;
+    // turning automation on outside a round kicks off a hands-free game
+    if (state.auto && !state.running) startGame();
+  });
+  goalBtn.addEventListener("click", () => {
+    state.holeOn = !state.holeOn;
+    goalBtn.classList.toggle("off", !state.holeOn);
+    goalBtn.textContent = state.holeOn ? "Goal: ON" : "Goal: OFF";
+    // if re-enabled mid-game, drop a fresh hole into the current field
+    if (state.holeOn && state.running) spawnHole();
+  });
+
+  // ---------- Pointer input ----------
+  function canvasToLogical(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (clientX - rect.left) / rect.width * W;
+    const y = (clientY - rect.top) / rect.height * H;
+    // convert into the centered grid space used by the field math
+    return { x: x - OX, y: y - OY };
+  }
+
+  // Field-edit clicks: "+" adds an adjacent cell (add-only; use Reset to clear).
+  // Works both during setup and while the game is running.
+  function handleEditTap(x, y) {
+    for (const cell of plusCells()) {
+      const cx = cell.c * cellW + cellW / 2, cy = cell.r * cellH + cellH / 2;
+      if (dist(x, y, cx, cy) <= 60) {
+        state.active[cell.r][cell.c] = true;
+        burst(cx, cy, MODE_COLOR.green, 16);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Tap a boundary wall during play to cycle its mode (grouped by orientation)
+  function handleWallTap(x, y) {
+    const { r, c } = cellOf(x, y);
+    if (!activeAt(r, c)) return false;
+    const m = WALL + 18;
+    if (!activeAt(r, c - 1) && x - c * cellW < m) return cycleWall("left");
+    if (!activeAt(r, c + 1) && (c + 1) * cellW - x < m) return cycleWall("right");
+    if (!activeAt(r - 1, c) && y - r * cellH < m) return cycleWall("top");
+    if (!activeAt(r + 1, c) && (r + 1) * cellH - y < m) return cycleWall("bottom");
+    return false;
+  }
+  function cycleWall(side) {
+    const cur = MODES.indexOf(state.walls[side]);
+    state.walls[side] = MODES[(cur + 1) % MODES.length];
+    return true;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const { x, y } = canvasToLogical(e.clientX, e.clientY);
+    // field edit (+/-) takes priority; during play, falls back to wall tap
+    if (handleEditTap(x, y)) return;
+    if (state.running) handleWallTap(x, y);
+  });
+
+  // ---------- Boot ----------
+  updateHUD();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
